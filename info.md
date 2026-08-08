@@ -34,11 +34,16 @@ Define sensors with the following configuration parameters:<br />
 | colors | **Y** | `false` | Display BKK's default color for the line and the text |
 | ignoreNow | **Y** | `true` | Ignore vehicles already in the station |
 | entity_id | **Y** | `` | Used instead of name for automatic generation of entity_id |
-| inPredicted | **Y** | `false` | Calculate time in as per estimated arrival time, when available |
+| inPredicted | **Y** | `false` | *Deprecated, accepted but ignored.* The countdown always uses the estimated departure time when the API provides one |
 | routes | **Y** | `` | List of routes to consider. Those not listed will be discarded |
 | headsigns | **Y** | `` | List of headsigns to consider. Those not listed will be discarded. Useful for trans stations |
-| minsBefore | **Y** | `0` | Skip vehicles departing from station in `minsBefore` minutes, e.g. while walking to the station. Use non-positive value! |
+| minsBefore | **Y** | `0` | Shifts the start of the query window. **Negative** skips vehicles departing within that many minutes, e.g. while walking to the station. A positive value looks *backwards* in time instead, which is rarely what you want |
 ---
+
+Countdowns and the sensor state are based on the estimated departure time whenever the API
+reports one, so a delayed vehicle stays in the list — with a corrected countdown — until it
+actually leaves the station, rather than disappearing at its scheduled departure time.
+Trips reported as cancelled are omitted.
 
 On begining of June the test API key has been revoked, therefore to use this integration you'll have to create an account
 at [opendata.bkk.hu](https://opendata.bkk.hu/), generate an API key for yourself and set that in the integration configuration.

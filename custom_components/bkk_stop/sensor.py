@@ -54,8 +54,10 @@ PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend({
     vol.Optional(CONF_BIKES, default=False): cv.boolean,
     vol.Optional(CONF_COLORS, default=False): cv.boolean,
     vol.Optional(CONF_HEADSIGNS, default=[]): vol.All(cv.ensure_list, [cv.string]),
-    vol.Optional(CONF_IGNORENOW, default='true'): cv.boolean,
-    vol.Optional(CONF_INPREDICTED, default='false'): cv.boolean,
+    vol.Optional(CONF_IGNORENOW, default=True): cv.boolean,
+    # Deprecated, accepted but ignored: the countdown always uses the predicted
+    # departure time when the API provides one.
+    vol.Optional(CONF_INPREDICTED, default=False): cv.boolean,
     vol.Optional(CONF_MAXITEMS, default=0): cv.string,
     vol.Optional(CONF_MINSAFTER, default=20): cv.string,
     vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
@@ -78,19 +80,18 @@ async def async_setup_platform(hass, config, async_add_devices, discovery_info=N
     ignorenow = config.get(CONF_IGNORENOW)
     routes = config.get(CONF_ROUTES)
     headsigns = config.get(CONF_HEADSIGNS)
-    inpredicted = config.get(CONF_INPREDICTED)
     minsbefore = config.get(CONF_MINSBEFORE)
     apikey = config.get(CONF_APIKEY)
 
     async_add_devices(
-        [BKKPublicTransportSensor(hass, name, entityid, stopid, minsafter, wheelchair, bikes, colors, ignorenow, maxitems, routes, inpredicted, apikey, headsigns, minsbefore)],update_before_add=True)
+        [BKKPublicTransportSensor(hass, name, entityid, stopid, minsafter, wheelchair, bikes, colors, ignorenow, maxitems, routes, apikey, headsigns, minsbefore)],update_before_add=True)
 
 def _sleep(secs):
     time.sleep(secs)
 
 class BKKPublicTransportSensor(Entity):
 
-    def __init__(self, hass, name, entityid, stopid, minsafter, wheelchair, bikes, colors, ignorenow, maxitems, routes, inpredicted, apikey, headsigns, minsbefore):
+    def __init__(self, hass, name, entityid, stopid, minsafter, wheelchair, bikes, colors, ignorenow, maxitems, routes, apikey, headsigns, minsbefore):
 
         async def handle_refresh(call: ServiceCall) -> None:
             """Handle the refresh service call."""
@@ -107,7 +108,6 @@ class BKKPublicTransportSensor(Entity):
         self._bikes = bikes
         self._colors = colors
         self._ignorenow = ignorenow
-        self._inpredicted = inpredicted
         self._apikey = apikey
         self._routes = routes
         self._headsigns = headsigns
@@ -149,12 +149,26 @@ class BKKPublicTransportSensor(Entity):
         if len(bkkdata["data"]["entry"]["stopTimes"]) != 0:
           currenttime = int(bkkdata["currentTime"] / 1000)
 
-          for stopTime in bkkdata["data"]["entry"]["stopTimes"]:
-            diff = 0
-            diff = int(( stopTime.get("departureTime", 0) - currenttime ) / 60)
-            if self._inpredicted and 'predictedDepartureTime' in stopTime:
-              diff = int(( stopTime.get("predictedDepartureTime", 0) - currenttime ) / 60)
+          # The API orders stopTimes by predicted departure, but sort explicitly so
+          # the countdowns are monotonic and maxItems truncates the latest entries.
+          stoptimes = sorted(
+            bkkdata["data"]["entry"]["stopTimes"],
+            key=lambda s: s.get("predictedDepartureTime") or s.get("departureTime") or 0,
+          )
 
+          for stopTime in stoptimes:
+            if stopTime.get("canceled"):
+               continue
+
+            attime = stopTime.get("departureTime")
+            predicted_attime = stopTime.get("predictedDepartureTime")
+            # A delayed vehicle is still in the station well after its scheduled
+            # departure, so count down to the predicted time whenever we have one.
+            effective_attime = predicted_attime or attime
+            if effective_attime is None or attime is None:
+               continue
+
+            diff = int(( effective_attime - currenttime ) / 60)
             if diff < 0:
                diff = 0
             if self._ignorenow and diff == 0:
@@ -162,8 +176,6 @@ class BKKPublicTransportSensor(Entity):
 
             tripid = stopTime.get("tripId")
             routeid = bkkdata["data"]["references"]["trips"][tripid]["routeId"]
-            attime = stopTime.get("departureTime")
-            predicted_attime = stopTime.get("predictedDepartureTime")
 
             stopdata = {}
             stopdata["in"] = str(diff)
